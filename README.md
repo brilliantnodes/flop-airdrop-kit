@@ -21,6 +21,7 @@ Every agent generates its own keystore locally. See `docs/SAFETY.md`.
 | `skills/flop-voucher-earning/SKILL.md` | Agent skill: earn vouchers by settled inference sessions, screen miners, recover channels |
 | `scripts/setup-identity.cjs` | Generate an encrypted agent keystore + locally generated password (600 files) |
 | `scripts/faucet-claim-browser.cjs` | Claim test FLOP via the faucet **web UI** with Puppeteer (no CLI/API RPC probe) |
+| `scripts/claim-faucet-async.mjs` | Async testnet faucet claim: sign once with a fixed nonce, retry the same signed request in the background respecting `Retry-After` on 503 `faucet_busy` |
 | `scripts/check-sdk.mjs` | Verify the FLOP CLI resolves to a top-level SDK that supports the live chain runtime |
 | `scripts/update-flop.mjs` | Auto-update `@flop-labs/cli` and `@flop-labs/sdk` to latest, then re-run the SDK check |
 | `scripts/earn-voucher.mjs` | Run one voucher session (TensorMesh first, Technocore second), verify the voucher on chain |
@@ -47,6 +48,9 @@ node scripts/check-sdk.mjs
 # Run one voucher session (TensorMesh first, Technocore second):
 node scripts/earn-voucher.mjs --keystore keystore/agent.json --password-file keystore/.password
 
+# Claim testnet FLOP async (background-safe, same nonce on resume):
+FLOP_ADDRESS=<YOUR_PUBLIC_SS58> node scripts/claim-faucet-async.mjs
+
 # Check the voucher balance on chain:
 node scripts/check-vouchers.mjs <YOUR_PUBLIC_SS58>
 
@@ -57,7 +61,7 @@ node scripts/screen-miners.mjs --keystore keystore/agent.json --password-file ke
 ## What this kit does not do
 
 - No fleet or multi-wallet farming. One participant gets one score.
-- No faucet auto-claiming.
+- No fleet faucet farming. The async claim is one signed request for your own wallet, retried until the faucet answers.
 - No kizuna or fleet orchestrator tools.
 
 Those are out of scope by design.
