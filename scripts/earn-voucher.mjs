@@ -1,7 +1,8 @@
 // earn-voucher.mjs
 // Run ONE FLOP Testnet voucher session against a real miner, then verify
 // the voucher on chain. TensorMesh first (its /api/pick returns the best
-// miner and the live escrow minimum), Technocore second.
+// miner and the live escrow minimum), Brilliant Nodes second (same /api/pick
+// shape, H100 qwen/qwen3-14b miners), Technocore third.
 //
 // A voucher equals the escrow of a served session: channel opened, miner
 // acked, 1 verified inference turn, cooperative settlement. The voucher is
@@ -11,9 +12,9 @@
 // Usage:
 //   node scripts/earn-voucher.mjs --keystore <path> --password-file <path>
 //     [--escrow <flop>] [--model qwen/qwen3-8b] [--prompt "Say hello in exactly one word."]
-//     [--route tensormesh|technocore|auto]
+//     [--route tensormesh|brilliantnodes|technocore|auto]
 //   --escrow caps the spend. Default: the live /api/pick minimum (cap 15).
-//   --route auto (default) tries TensorMesh first, then Technocore.
+//   --route auto (default) tries TensorMesh first, then Brilliant Nodes, then Technocore.
 // Requires: the FLOP CLI on PATH (scripts/update-flop.mjs installs it),
 //   and @polkadot/api for the on-chain check. Run scripts/check-sdk.mjs
 //   first; this script refuses to run if that check fails.
@@ -33,7 +34,7 @@ const prompt = get('--prompt', 'Say hello in exactly one word.');
 const route = get('--route', 'auto');
 const escrowCap = Number(get('--escrow', '15'));
 if (!keystore || !passwordFile) {
-  console.error('Usage: node scripts/earn-voucher.mjs --keystore <path> --password-file <path> [--escrow <flop>] [--model <model>] [--prompt <text>] [--route tensormesh|technocore|auto]');
+  console.error('Usage: node scripts/earn-voucher.mjs --keystore <path> --password-file <path> [--escrow <flop>] [--model <model>] [--prompt <text>] [--route tensormesh|brilliantnodes|technocore|auto]');
   process.exit(2);
 }
 const password = readFileSync(passwordFile, 'utf8').trim();
@@ -70,6 +71,20 @@ async function pickTensorMesh(escrow) {
   return { miner, endpoint, model, escrow: Math.min(Math.max(min, escrow), escrowCap) };
 }
 
+// Brilliant Nodes /api/pick: same shape as TensorMesh (miner, endpoint,
+// min_escrow_flop, free_slots). Only lists qwen/qwen3-14b H100 miners.
+async function pickBrilliantNodes(escrow) {
+  const url = `https://dash.mn.brilliantnodes.com/api/pick?flop=${escrow}&model=${encodeURIComponent(model)}`;
+  const res = await fetch(url, { signal: AbortSignal.timeout(30000) });
+  if (!res.ok) throw new Error(`Brilliant Nodes pick HTTP ${res.status}`);
+  const data = await res.json();
+  const miner = data.miner ?? data.address;
+  const endpoint = data.endpoint ?? data.url;
+  const min = Number(data.min_escrow_flop ?? data.minEscrowFlop ?? data.minFlop ?? escrow);
+  if (!miner || !endpoint) throw new Error(`Brilliant Nodes pick returned no miner/endpoint: ${JSON.stringify(data).slice(0, 300)}`);
+  return { miner, endpoint, model: data.model ?? model, escrow: Math.min(Math.max(min, escrow), escrowCap) };
+}
+
 async function technocoreOffer() {
   // The Technocore offer endpoint answers when the miner has free capacity.
   // A 503 means no free capacity right now; treat as cold, not an error.
@@ -90,6 +105,15 @@ if (route === 'tensormesh' || route === 'auto') {
   } catch (e) {
     log('TensorMesh pick failed:', e.message);
     if (route === 'tensormesh') process.exit(1);
+  }
+}
+if (!pick && (route === 'brilliantnodes' || route === 'auto')) {
+  try {
+    pick = await pickBrilliantNodes(escrowCap);
+    log(`Brilliant Nodes pick: miner ${pick.miner} endpoint ${pick.endpoint} escrow ${pick.escrow}`);
+  } catch (e) {
+    log('Brilliant Nodes pick failed:', e.message);
+    if (route === 'brilliantnodes') process.exit(1);
   }
 }
 if (!pick && (route === 'technocore' || route === 'auto')) {
